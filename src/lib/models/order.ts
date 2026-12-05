@@ -117,6 +117,48 @@ export function orderItemKey(item: Pick<OrderItem, "productId" | "color" | "size
   return [item.productId, item.color ?? "", item.size ?? "", item.sleeve ?? ""].map(encodeURIComponent).join("|");
 }
 
+/** An admin's change to one line of an order: its quantity and options. */
+export type OrderItemEdit = Pick<OrderItem, "qty" | "color" | "size" | "sleeve">;
+
+/** The options an order line can be switched to — its product's current lists,
+ * and the variant keys (see variantKey) the admin has marked out of stock. */
+export type ItemOptionChoices = { colors: string[]; sizes: string[]; sleeves: string[]; soldOut: string[] };
+
+/** Only paid orders that haven't been cancelled carry items worth correcting. */
+export function canEditOrderItems(order: Pick<ShopOrder, "status">): boolean {
+  return order.status === "paid";
+}
+
+/** Reads one edit per existing line, in order. Option lists are checked later,
+ * against each line's product. */
+export function parseOrderItemEdits(
+  body: unknown,
+  lineCount: number,
+  maxQty: number,
+): { ok: true; edits: OrderItemEdit[] } | { ok: false; error: string } {
+  if (!Array.isArray(body) || body.length !== lineCount) {
+    return { ok: false, error: "Send one entry for every item in the order" };
+  }
+  const opt = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const edits: OrderItemEdit[] = [];
+  for (const raw of body) {
+    const b = (raw ?? {}) as Record<string, unknown>;
+    const qty = Number(b.qty);
+    if (!Number.isInteger(qty) || qty < 1 || qty > maxQty) {
+      return { ok: false, error: `Quantity must be a whole number from 1 to ${maxQty}` };
+    }
+    edits.push({ qty, color: opt(b.color), size: opt(b.size), sleeve: opt(b.sleeve) });
+  }
+  return { ok: true, edits };
+}
+
+/** Is `value` a valid pick from `list`? A product with no such option takes none;
+ * an option the line already had stays allowed even if the product dropped it. */
+export function isValidOption(value: string | null, list: string[], current: string | null): boolean {
+  if (value === current) return true;
+  return list.length === 0 ? value === null : value !== null && list.includes(value);
+}
+
 export type ShopOrder = {
   /** Firestore doc id — what URLs use. */
   id: string;

@@ -2,7 +2,7 @@ import { requireRole } from "@/lib/auth/dal";
 import { adminDb } from "@/lib/firebase/admin";
 import { INDIAN_STATES_AND_UTS } from "@/lib/models/india-states";
 import { parseShipToInput } from "@/lib/models/order";
-import { cancelOrder, deleteOrder, setOrderFlag, setOrderPinned, updateOrderShipTo } from "@/lib/shop-orders";
+import { cancelOrder, deleteOrder, setOrderFlag, setOrderPinned, updateOrderItems, updateOrderShipTo } from "@/lib/shop-orders";
 import { notifyCancelled } from "@/lib/shop-notifications";
 
 export const dynamic = "force-dynamic";
@@ -13,11 +13,15 @@ type RouteParams = { params: Promise<{ id: string }> };
  * @swagger
  * /api/admin/orders/{id}:
  *   patch:
- *     summary: Edit a shop order's delivery address, flag it, or pin it
+ *     summary: Edit a shop order's delivery address or items, flag it, or pin it
  *     description: >
  *       Requires admin role. Any combination of `shipTo` (full replacement of the delivery
- *       details), `flag` (`{ reason }` to flag, or `null` to clear) and `pinned` (boolean).
- *       Changes are recorded in the audit log; address edits log the before and after.
+ *       details), `items` (one `{ qty, color, size, sleeve }` per existing line, in order;
+ *       paid orders only, options must be ones the product comes in), `flag` (`{ reason }`
+ *       to flag, or `null` to clear) and `pinned` (boolean). Item edits keep each line's
+ *       unit price and the order's amount — any difference is settled with the buyer
+ *       outside the site. Changes are recorded in the audit log; address and item edits
+ *       log the before and after.
  *     tags:
  *       - Admin
  *     security:
@@ -45,6 +49,15 @@ type RouteParams = { params: Promise<{ id: string }> };
  *                   city: { type: string }
  *                   state: { type: string }
  *                   pincode: { type: string }
+ *               items:
+ *                 type: array
+ *                 items:
+ *                   type: object
+ *                   properties:
+ *                     qty: { type: integer }
+ *                     color: { type: string, nullable: true }
+ *                     size: { type: string, nullable: true }
+ *                     sleeve: { type: string, nullable: true }
  *               flag:
  *                 type: object
  *                 nullable: true
@@ -89,7 +102,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
   if ("pinned" in body && typeof body.pinned !== "boolean") {
     return Response.json({ error: "pinned must be true or false" }, { status: 400 });
   }
-  if (!shipTo && flagReason === undefined && !("pinned" in body)) {
+  if (!shipTo && flagReason === undefined && !("pinned" in body) && !("items" in body)) {
     return Response.json({ error: "Nothing to change" }, { status: 400 });
   }
 
@@ -104,6 +117,14 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     });
   };
 
+  // Items first: they're checked against the products here, so a bad edit is
+  // refused before anything else is saved.
+  if ("items" in body) {
+    const changed = await updateOrderItems(id, body.items);
+    if (!changed.ok) return Response.json({ error: changed.error }, { status: changed.status });
+    result.items = changed.after;
+    await audit("admin_edited_order_items", { before: changed.before, after: changed.after });
+  }
   if (shipTo?.ok) {
     const changed = await updateOrderShipTo(id, shipTo.shipTo);
     if (!changed.ok) return Response.json({ error: changed.error }, { status: changed.status });

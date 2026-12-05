@@ -1,8 +1,10 @@
 import "server-only";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
-import { ORDER_STATUSES, canDeleteOrder, deletableFrom, isPaymentWindowOpen, paymentDeadline, paymentWindowMessage, orderItemKey, type OrderFlag, type OrderItem, type OrderStatus, type OrderShipTo, type OrderShipment, type ShipmentInput, type ShopOrder } from "@/lib/models/order";
+import { ORDER_STATUSES, canDeleteOrder, canEditOrderItems, isValidOption, parseOrderItemEdits, deletableFrom, isPaymentWindowOpen, paymentDeadline, paymentWindowMessage, orderItemKey, type OrderFlag, type OrderItem, type OrderStatus, type OrderShipTo, type OrderShipment, type ShipmentInput, type ShopOrder } from "@/lib/models/order";
 import { removeOrderedFromCart } from "@/lib/shop-cart";
+import { getProduct } from "@/lib/products";
+import { MAX_QTY_PER_LINE } from "@/lib/models/product";
 import { cancelRazorpayPaymentLink, fetchRazorpayPaymentDetails, fetchRazorpayPaymentLink } from "@/lib/razorpay";
 import { notifyOrderPaid } from "@/lib/shop-notifications";
 
@@ -314,6 +316,52 @@ export async function updateOrderShipTo(
   }
   await ref.update({ shipTo });
   return { ok: true, before: order.shipTo, after: shipTo };
+}
+
+/**
+ * Changes the quantity, color, size and sleeve of an order's lines. Each line
+ * keeps its snapshotted unit price, and the order's amount (what the buyer was
+ * charged) is not changed — any difference is settled with the buyer outside
+ * the site. Only paid orders can be edited.
+ */
+export async function updateOrderItems(
+  orderId: string,
+  body: unknown,
+): Promise<{ ok: true; before: OrderItem[]; after: OrderItem[] } | { ok: false; error: string; status: number }> {
+  const ref = adminDb.collection(ORDERS).doc(orderId);
+  const doc = await ref.get();
+  if (!doc.exists) return { ok: false, error: "Order not found", status: 404 };
+  const order = toOrder(doc.id, doc.data() ?? {});
+  if (!canEditOrderItems(order)) {
+    return { ok: false, error: "Only paid orders can have their items changed", status: 400 };
+  }
+  const parsed = parseOrderItemEdits(body, order.items.length, MAX_QTY_PER_LINE);
+  if (!parsed.ok) return { ok: false, error: parsed.error, status: 400 };
+
+  const after: OrderItem[] = [];
+  for (const [index, item] of order.items.entries()) {
+    const edit = parsed.edits[index];
+    const optionsChanged = edit.color !== item.color || edit.size !== item.size || edit.sleeve !== item.sleeve;
+    if (optionsChanged) {
+      const product = await getProduct(item.productId);
+      if (!product) {
+        return { ok: false, error: `${item.productTitle} no longer exists, so only its quantity can be changed`, status: 400 };
+      }
+      const sleeves = product.sleeves.map((s) => s.name);
+      if (
+        !isValidOption(edit.color, product.colors, item.color) ||
+        !isValidOption(edit.size, product.sizes, item.size) ||
+        !isValidOption(edit.sleeve, sleeves, item.sleeve)
+      ) {
+        return { ok: false, error: `Choose a color, size and sleeve that ${item.productTitle} comes in`, status: 400 };
+      }
+    }
+    after.push({ ...item, ...edit });
+  }
+
+  // Lines are stored as an array; legacy single-product orders become one too.
+  await ref.update({ items: after });
+  return { ok: true, before: order.items, after };
 }
 
 export async function setOrderFlag(orderId: string, reason: string | null): Promise<OrderFlag | null | undefined> {

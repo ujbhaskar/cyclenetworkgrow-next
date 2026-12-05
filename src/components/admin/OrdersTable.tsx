@@ -6,7 +6,7 @@ import Form from "react-bootstrap/Form";
 import Badge from "react-bootstrap/Badge";
 import Button from "react-bootstrap/Button";
 import { formatPrice } from "@/lib/models/product";
-import { DELETE_AFTER_DAYS, canDeleteOrder, deletableFrom, isPaymentWindowOpen, orderItemOptions, paymentWindowMessage, type OrderFlag, type OrderShipTo, type OrderShipment, type ShopOrder } from "@/lib/models/order";
+import { DELETE_AFTER_DAYS, canDeleteOrder, canEditOrderItems, type ItemOptionChoices, deletableFrom, isPaymentWindowOpen, orderItemOptions, paymentWindowMessage, type OrderFlag, type OrderShipTo, type OrderShipment, type ShopOrder } from "@/lib/models/order";
 import { formatOrderDate } from "@/components/shop/OrderSummary";
 import ShipmentModal from "./ShipmentModal";
 import OrderAddressModal from "./OrderAddressModal";
@@ -14,6 +14,7 @@ import OrderFlagModal from "./OrderFlagModal";
 import OrderCancelModal from "./OrderCancelModal";
 import OrderStatusBadge from "@/components/shop/OrderStatusBadge";
 import OrderEmailModal from "./OrderEmailModal";
+import OrderItemsModal from "./OrderItemsModal";
 import { EMAIL_FILTERS, emailEventLook, latestEmailStatus, matchesEmailFilter, type EmailEventsResponse, type EmailFilter } from "@/lib/models/email-activity";
 
 type Filter = "all" | "paid" | "created" | "cancelled" | "expired" | "flagged" | "pinned";
@@ -21,10 +22,13 @@ type Filter = "all" | "paid" | "created" | "cancelled" | "expired" | "flagged" |
 export default function OrdersTable({
   orders: initialOrders,
   links,
+  choices,
 }: {
   orders: ShopOrder[];
   /** Order id -> the buyer's order page; null when one can't be built. */
   links: Record<string, string | null>;
+  /** Product id -> the options its order lines can be switched to. */
+  choices: Record<string, ItemOptionChoices>;
 }) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   async function copyLink(order: ShopOrder) {
@@ -41,6 +45,7 @@ export default function OrdersTable({
   }
   const [orders, setOrders] = useState(initialOrders);
   const [shipping, setShipping] = useState<ShopOrder | null>(null);
+  const [editingItems, setEditingItems] = useState<ShopOrder | null>(null);
   const [editingAddress, setEditingAddress] = useState<ShopOrder | null>(null);
   const [flagging, setFlagging] = useState<ShopOrder | null>(null);
   const [cancelling, setCancelling] = useState<ShopOrder | null>(null);
@@ -271,6 +276,12 @@ export default function OrdersTable({
                     <div className="text-muted">{orderItemOptions(item)} · {formatPrice(item.unitPrice)} each</div>
                   </div>
                 ))}
+                {canEditOrderItems(order) && (
+                  <Button size="sm" variant="outline-secondary" className="py-0" onClick={() => setEditingItems(order)}>
+                    <i className="bi bi-pencil me-1" aria-hidden />
+                    Edit items
+                  </Button>
+                )}
               </td>
               <td className="text-nowrap">{formatPrice(order.amount)}</td>
               <td>
@@ -417,6 +428,14 @@ export default function OrdersTable({
         refreshing={refreshingEmails}
         onRefresh={refreshEmails}
         onClose={() => setEmailing(null)}
+      />
+
+      <OrderItemsModal
+        key={`items-${editingItems?.id ?? "closed"}`}
+        order={editingItems}
+        choices={choices}
+        onClose={() => setEditingItems(null)}
+        onSaved={(orderId, items) => patch(orderId, { items })}
       />
 
       <OrderAddressModal

@@ -76,3 +76,10 @@ export async function updateProduct(id: string, input: ProductInput): Promise<bo
 export async function deleteProduct(id: string): Promise<void> {
   await adminDb.collection(COLLECTION).doc(id).delete();
 }
+
+/** Admin view — a product whether published or not; null if it was deleted. */
+export async function getProduct(id: string): Promise<Product | null> {
+  if (!id) return null;
+  const doc = await adminDb.collection(COLLECTION).doc(id).get();
+  return doc.exists ? toProduct(doc.id, doc.data() ?? {}) : null;
+}
