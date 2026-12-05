@@ -595,6 +595,16 @@ export async function getEventLeaderboard(event: EventCard, limit = 500): Promis
 }
 
 /**
+ * The same leaderboard, computed straight from Firestore without the cache.
+ * For admin downloads: a cache entry past its TTL is still served once (stale
+ * while revalidating), so a rarely-requested report could otherwise come out
+ * days behind the live leaderboard.
+ */
+export async function getEventLeaderboardUncached(event: EventCard, limit = 500): Promise<EventLeaderboardData> {
+  return computeEventLeaderboard(event, limit);
+}
+
+/**
  * Call from any write path that changes data getEventLeaderboard reads —
  * see the collection list on LEADERBOARD_CACHE_TAG above. `{ expire: 0 }`
  * (rather than the `"max"` stale-while-revalidate profile) because the

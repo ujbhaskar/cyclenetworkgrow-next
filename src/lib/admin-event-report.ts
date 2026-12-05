@@ -4,7 +4,7 @@ import { adminDb } from "@/lib/firebase/admin";
 import { EVENTS_COLLECTION, getEventRegisteredRiders, mapEventCard } from "@/lib/events";
 import type { EventDoc } from "@/lib/models/event";
 import { getRegistrationAddressesByPhone } from "@/lib/razorpay-registrations";
-import { getEventLeaderboard, MILESTONES_KM } from "@/lib/rider-metrics";
+import { getEventLeaderboardUncached, MILESTONES_KM } from "@/lib/rider-metrics";
 import { cleanPhone, normalizeCity } from "@/lib/registration-normalize";
 import { normalizeIndianState } from "@/lib/india-states";
 
@@ -28,7 +28,7 @@ function pickAddress(profile: string | undefined, registration: string | undefin
 /**
  * Admin-only Excel report of an event's final standings: rank, name,
  * address (rider's profile first, then whatever their event registration
- * captured), points, km and qualified status. Registration (Razorpay /
+ * captured), points, km, days ridden and qualified status. Registration (Razorpay /
  * sheet) doesn't store street address/pin on the event's riders map, so
  * those come from the Razorpay payment notes; city/state fall back to the
  * stored registration.
@@ -41,7 +41,8 @@ export async function buildEventReportXlsx(eventId: string): Promise<{ buffer: B
   const event = mapEventCard(doc.id, doc.data() as EventDoc);
 
   const [leaderboard, registered, usersSnapshot, registrationAddresses] = await Promise.all([
-    getEventLeaderboard(event, 100000),
+    // Uncached so the download always matches the live leaderboard.
+    getEventLeaderboardUncached(event, 100000),
     getEventRegisteredRiders(eventId),
     adminDb.collection("users").get(),
     getRegistrationAddressesByPhone(eventId),
@@ -79,6 +80,7 @@ export async function buildEventReportXlsx(eventId: string): Promise<{ buffer: B
     ...MILESTONES_KM.map((milestone) => ({ header: `${milestone}KM`, key: `m${milestone}`, width: 8 })),
     { header: "Total Points", key: "points", width: 13 },
     { header: "Total Kilometer", key: "km", width: 16 },
+    { header: "Days Ridden", key: "days", width: 12 },
     { header: "Qualified", key: "qualified", width: 10 },
     { header: "Phone", key: "phone", width: 15 },
   ];
@@ -99,6 +101,8 @@ export async function buildEventReportXlsx(eventId: string): Promise<{ buffer: B
       ...Object.fromEntries(MILESTONES_KM.map((milestone) => [`m${milestone}`, rider.milestoneCounts[milestone]])),
       points: rider.totalPoints,
       km: Math.round(rider.totalDistanceKm * 100) / 100,
+      // One entry per IST day with a qualifying ride — same count as the finish outlook.
+      days: Object.keys(rider.totalsByDay).length,
       qualified: rider.isFinisher ? "Yes" : "No",
       phone: rider.phone,
     });

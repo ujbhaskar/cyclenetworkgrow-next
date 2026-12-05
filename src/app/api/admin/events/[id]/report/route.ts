@@ -12,7 +12,7 @@ type RouteParams = { params: Promise<{ id: string }> };
  *     summary: Download the event's rider report as an Excel file (admin only)
  *     description: >
  *       One row per ranked rider — rank, name, address (profile first, then event
- *       registration), city, state, pin, category km, total points, total km, qualified, phone.
+ *       registration), city, state, pin, category km, total points, total km, days ridden, qualified, phone.
  *     tags:
  *       - Admin
  *     parameters:
